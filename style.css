@@ -1,0 +1,359 @@
+/* ============================================================
+   RANSOM NOTES — styles
+   Flat loud colours, thick outlines, hard shadows, and words that
+   look cut out of old magazines. The background colour changes
+   with each part of the game (see body[data-phase] below).
+   ============================================================ */
+
+:root {
+  --ink: #1d1424;
+  --white: #ffffff;
+  --sun: #ffcf2e;
+  --mint: #2ed47a;
+  --pink: #ff4f8b;
+  --sky: #3d7bff;
+  --bg: #5b2bd6;
+  --line: 4px solid var(--ink);
+  --pop: 6px 6px 0 var(--ink);
+}
+
+body[data-phase="home"],
+body[data-phase="lobby"]    { --bg: #5b2bd6; }
+body[data-phase="writing"]  { --bg: #ff6a2b; }
+body[data-phase="voting"]   { --bg: #12a596; }
+body[data-phase="results"]  { --bg: #ff4f8b; }
+body[data-phase="gameover"] { --bg: #ffcf2e; }
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  color: var(--ink);
+  font: 500 17px/1.45 'Rubik', system-ui, sans-serif;
+  /* a dot pattern like cheap print, on top of the phase colour */
+  background: radial-gradient(rgba(0, 0, 0, .13) 1.6px, transparent 2px) 0 0 / 18px 18px, var(--bg);
+  transition: background-color .5s;
+}
+
+main { width: min(1060px, 100% - 28px); margin: 0 auto; padding: 18px 0 110px; }
+
+h1, h2, h3 { font-family: 'Bowlby One', 'Rubik', sans-serif; font-weight: 400; line-height: 1.05; margin: 0 0 10px; }
+h2 { font-size: 28px; }
+h3 { font-size: 20px; }
+p { margin: 0 0 12px; }
+button, input { font: inherit; color: inherit; }
+button { cursor: pointer; }
+:focus-visible { outline: 4px solid var(--sun); outline-offset: 3px; }
+
+.scrawl { font-family: 'Permanent Marker', cursive; font-size: 19px; margin: 0 0 6px; }
+.sub { color: var(--white); text-shadow: 1px 1px 0 var(--ink); }
+small { font: 500 14px 'Rubik', sans-serif; opacity: .7; }
+
+
+/* ---------- Paper cards and buttons ---------- */
+
+.card {
+  background: var(--white);
+  border: var(--line);
+  border-radius: 10px;
+  box-shadow: var(--pop);
+  padding: 22px;
+  margin-bottom: 20px;
+}
+.card.tilt { transform: rotate(1.2deg); }
+
+.btn {
+  display: inline-block;
+  padding: 12px 24px 14px;
+  border: var(--line);
+  border-radius: 16px;
+  background: var(--sun);
+  box-shadow: 0 6px 0 var(--ink);
+  font-family: 'Bowlby One', sans-serif;
+  font-size: 21px;
+  line-height: 1.1;
+  transition: transform .06s, box-shadow .06s;
+}
+.btn:active:not(:disabled) { transform: translateY(5px); box-shadow: 0 1px 0 var(--ink); }
+.btn:disabled { cursor: not-allowed; background: #ddd5e3; color: #7d7186; }
+.btn.go { background: var(--mint); }
+.btn.big { font-size: 27px; padding: 16px 30px 18px; }
+.btn.small { font-size: 16px; padding: 8px 14px 10px; border-width: 3px; box-shadow: 0 4px 0 var(--ink); }
+
+.linkish { background: none; border: 0; padding: 0; text-decoration: underline wavy; text-underline-offset: 4px; font-weight: 700; }
+.tiny { border: 2px solid var(--ink); border-radius: 8px; background: var(--white); font-size: 12px; font-weight: 700; padding: 2px 7px; }
+
+
+/* ---------- Magazine clippings (words and letters) ---------- */
+
+.clip {
+  display: inline-block;
+  padding: 5px 9px 6px;
+  border: 0;
+  margin: 0;
+  line-height: 1.1;
+  transform: rotate(var(--r, 0deg));
+  box-shadow: 2px 3px 0 rgba(0, 0, 0, .35);
+  font-size: 18px;
+  white-space: nowrap;
+}
+button.clip { cursor: pointer; transition: transform .08s; }
+button.clip:hover { transform: rotate(var(--r)) scale(1.08); }
+button.clip:active { transform: rotate(0deg) scale(.94); }
+
+/* 8 "magazines" */
+.c0 { background: #fff;    color: #111;    font-family: 'Abril Fatface', serif; font-size: 20px; }
+.c1 { background: #161616; color: #fff;    font-family: 'Anton', sans-serif; text-transform: uppercase; letter-spacing: .5px; }
+.c2 { background: #ffe14d; color: #111;    font-family: 'Bowlby One', sans-serif; text-transform: lowercase; font-size: 16px; }
+.c3 { background: #e8362d; color: #fff;    font-family: 'Shrikhand', serif; }
+.c4 { background: #efe6cf; color: #2b2b2b; font-family: 'Special Elite', monospace; }
+.c5 { background: #2f6fde; color: #fff;    font-family: 'Bungee', sans-serif; font-size: 16px; }
+.c6 { background: #ff9ccc; color: #111;    font-family: 'Rubik', sans-serif; font-weight: 900; font-style: italic; }
+.c7 { background: #8fe36a; color: #111;    font-family: 'Courier New', monospace; font-weight: 700; text-decoration: underline; }
+
+/* 3 wonky scissor cuts */
+.k0 { clip-path: polygon(0 4%, 100% 0, 98% 100%, 2% 94%); }
+.k1 { clip-path: polygon(3% 0, 97% 6%, 100% 92%, 0 100%); }
+.k2 { clip-path: polygon(0 0, 100% 3%, 96% 97%, 4% 100%); }
+.k0, .k1, .k2 { box-shadow: none; filter: drop-shadow(2px 3px 0 rgba(0, 0, 0, .35)); }
+
+.gap { display: inline-block; width: .45em; }
+
+
+/* ---------- Home ---------- */
+
+.hero { text-align: center; padding: 26px 0 30px; }
+.logo { margin: 0 0 18px; line-height: 1.5; }
+.logo .clip { font-size: clamp(30px, 8vw, 64px); padding: 2px 10px 4px; margin: 0 1px; }
+.tagline {
+  max-width: 34ch; margin: 0 auto;
+  color: var(--white); font-size: 20px; font-weight: 700; text-shadow: 2px 2px 0 var(--ink);
+}
+
+.home-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 26px; }
+.home-cards .card { display: flex; flex-direction: column; gap: 14px; }
+.home-cards .btn { margin-top: auto; }
+
+label { display: flex; flex-direction: column; gap: 6px; font-weight: 700; font-size: 15px; }
+input {
+  padding: 12px 14px;
+  border: 3px solid var(--ink);
+  border-radius: 10px;
+  background: #fff;
+  font-size: 19px;
+  font-weight: 700;
+}
+input::placeholder { color: #b5abbd; }
+.code-input { text-transform: uppercase; letter-spacing: 6px; font-family: 'Bowlby One', sans-serif; }
+
+.rejoin { text-align: center; color: var(--white); text-shadow: 1px 1px 0 var(--ink); margin-top: 6px; }
+.rejoin .linkish { color: var(--sun); }
+.setup { margin-top: 24px; background: var(--sun); }
+.setup code { background: rgba(0, 0, 0, .1); padding: 1px 5px; border-radius: 4px; }
+
+.how { list-style: none; padding: 0; margin: 34px 0 0; display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; }
+.how li { background: var(--white); border: 3px solid var(--ink); border-radius: 10px; padding: 16px; font-size: 16px; position: relative; }
+.how li:nth-child(2) { transform: rotate(-1deg); }
+.num {
+  display: grid; place-items: center;
+  width: 40px; height: 40px; margin: -34px 0 8px;
+  background: var(--pink); border: 3px solid var(--ink); border-radius: 50%;
+  font-family: 'Bowlby One', sans-serif; font-size: 20px; color: var(--white);
+}
+
+
+/* ---------- Room layout ---------- */
+
+.room-top { display: flex; align-items: center; gap: 10px; margin-bottom: 20px; flex-wrap: wrap; }
+.mini-logo { text-decoration: none; margin-right: 4px; }
+.mini-logo .clip { font-size: 22px; padding: 2px 7px; }
+.room-chip, .round-chip {
+  border: 3px solid var(--ink); border-radius: 999px; background: var(--white);
+  padding: 4px 14px; font-weight: 700; font-size: 15px;
+}
+.room-chip b { font-family: 'Bowlby One', sans-serif; letter-spacing: 2px; margin-left: 4px; }
+.round-chip { background: var(--sun); }
+.conn { width: 14px; height: 14px; border-radius: 50%; border: 3px solid var(--ink); background: #ff5a5a; }
+.conn.on { background: var(--mint); }
+.leave { margin-left: auto; color: var(--white); text-shadow: 1px 1px 0 var(--ink); }
+
+.room { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 24px; align-items: start; }
+
+.players { padding: 18px; }
+.players ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+.player { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.player.offline { opacity: .5; }
+.face {
+  display: grid; place-items: center; flex: none;
+  width: 42px; height: 42px;
+  background: var(--face); border: 3px solid var(--ink); border-radius: 46% 54% 50% 50%;
+  font-family: 'Bowlby One', sans-serif; font-size: 20px;
+  transform: rotate(var(--r));
+}
+.who { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.who b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.who i { font: 15px 'Permanent Marker', cursive; color: var(--pink); font-style: normal; }
+.pts { font-family: 'Bowlby One', sans-serif; font-size: 26px; }
+.players .btn { margin-top: 14px; width: 100%; }
+
+
+/* ---------- Lobby ---------- */
+
+.code-card { text-align: center; background: var(--sun); }
+.big-code { margin: 6px 0 18px; }
+.big-code .clip { font-size: clamp(38px, 9vw, 70px); padding: 2px 12px 6px; margin: 0 3px; }
+
+
+/* ---------- The prompt: a note taped to the screen ---------- */
+
+.prompt {
+  position: relative;
+  background: var(--white);
+  border: var(--line);
+  box-shadow: var(--pop);
+  padding: 30px 24px 22px;
+  margin-bottom: 24px;
+  transform: rotate(-.8deg);
+}
+.prompt p { margin: 0; font-family: 'Bowlby One', sans-serif; font-size: clamp(22px, 3.6vw, 32px); line-height: 1.15; }
+.tape {
+  position: absolute; top: -16px; left: 50%;
+  width: 120px; height: 32px; margin-left: -60px;
+  background: rgba(255, 240, 170, .85);
+  border-left: 2px dashed rgba(0, 0, 0, .15); border-right: 2px dashed rgba(0, 0, 0, .15);
+  transform: rotate(-3deg);
+}
+
+
+/* ---------- Writing ---------- */
+
+.board {
+  background: #f6f1e4;
+  border: var(--line);
+  border-radius: 4px;
+  box-shadow: var(--pop);
+  padding: 16px 18px 22px;
+  margin-bottom: 22px;
+  /* ruled notepad lines */
+  background-image: repeating-linear-gradient(transparent 0 37px, rgba(61, 123, 255, .25) 37px 39px);
+}
+.board-head { display: flex; justify-content: space-between; align-items: baseline; }
+.note-words { display: flex; flex-wrap: wrap; gap: 10px 8px; min-height: 70px; align-content: flex-start; }
+.empty { color: #6f6478; margin: 6px 0 0; }
+
+.pile { display: flex; flex-wrap: wrap; gap: 10px 8px; padding: 4px 0 8px; }
+
+.send-bar {
+  position: sticky; bottom: 14px; z-index: 5;
+  display: flex; align-items: center; gap: 14px;
+  margin-top: 18px; padding: 10px 12px 10px 10px;
+  background: var(--white); border: var(--line); border-radius: 18px; box-shadow: var(--pop);
+}
+.send-hint { flex: 1; font-weight: 700; }
+
+.timer {
+  display: grid; place-items: center; flex: none;
+  width: 58px; height: 58px;
+  background: var(--sun); border: var(--line); border-radius: 50%;
+  font-family: 'Bowlby One', sans-serif; font-size: 22px;
+}
+.timer.hurry { background: #ff5a5a; color: var(--white); animation: throb .5s infinite alternate; }
+@keyframes throb { to { transform: scale(1.1); } }
+
+.waiting { text-align: center; }
+.waiting .timer { margin: 0 auto 14px; }
+
+
+/* ---------- Voting and results: notes as scraps of paper ---------- */
+
+.vote-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.vote-head h2 { color: var(--white); text-shadow: 3px 3px 0 var(--ink); margin: 0; }
+.papers { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 22px; margin: 10px 0 24px; }
+
+.paper {
+  position: relative;
+  display: block; width: 100%; text-align: left;
+  min-height: 130px;
+  background: var(--white);
+  border: var(--line);
+  box-shadow: var(--pop);
+  padding: 22px 18px;
+}
+.papers > .paper:nth-child(odd)  { transform: rotate(-1deg); }
+.papers > .paper:nth-child(even) { transform: rotate(1.2deg); }
+button.paper:hover:not(:disabled) { background: #fff7cc; }
+button.paper:disabled { cursor: default; }
+.paper.chosen, .paper.won { background: #fff7cc; padding-top: 36px; }
+.paper-words { display: flex; flex-wrap: wrap; gap: 8px 6px; }
+.yours { position: absolute; top: -14px; right: 12px; background: var(--white); padding: 0 6px; color: var(--pink); font-size: 17px; }
+
+.by { display: flex; justify-content: space-between; align-items: baseline; margin-top: 16px; gap: 10px; }
+.by .scrawl { margin: 0; font-size: 20px; }
+
+.stamp {
+  position: absolute; right: -8px; top: -20px;
+  padding: 2px 10px;
+  border: 4px solid #d8202b; border-radius: 6px;
+  background: rgba(255, 255, 255, .85);
+  color: #d8202b; font-family: 'Bowlby One', sans-serif; font-size: 20px; letter-spacing: 1px;
+  transform: rotate(-9deg);
+  animation: thunk .25s ease-out;
+}
+@keyframes thunk { from { transform: rotate(-9deg) scale(2.2); opacity: 0; } }
+
+.banner { text-align: center; }
+.winner-name { font-size: clamp(32px, 6vw, 48px); margin: 0; }
+.champ { text-align: center; background: var(--pink); color: var(--white); }
+.champ h1 { font-size: clamp(42px, 9vw, 80px); text-shadow: 4px 4px 0 var(--ink); }
+.champ .scrawl { color: var(--white); }
+
+
+/* ---------- Messages ---------- */
+
+.oops {
+  position: fixed; left: 50%; top: 14px; z-index: 40;
+  width: min(520px, 100% - 24px); transform: translateX(-50%);
+  background: #ff5a5a; color: var(--white);
+  border: var(--line); border-radius: 12px; box-shadow: var(--pop);
+  padding: 12px 44px 12px 16px; font-weight: 700;
+}
+.x { position: absolute; right: 8px; top: 8px; background: none; border: 0; color: inherit; font-size: 18px; }
+
+.toast {
+  position: fixed; left: 50%; bottom: 90px; z-index: 30;
+  transform: translate(-50%, 20px) rotate(-2deg); opacity: 0; pointer-events: none;
+  background: var(--sun); border: var(--line); border-radius: 12px; box-shadow: var(--pop);
+  padding: 10px 18px; font-weight: 700;
+  transition: .2s;
+}
+.toast.show { opacity: 1; transform: translate(-50%, 0) rotate(-2deg); }
+
+
+/* ---------- Phones ---------- */
+
+@media (max-width: 760px) {
+  main { width: calc(100% - 20px); padding-top: 12px; }
+  .home-cards, .how, .room { grid-template-columns: 1fr; }
+  .how { gap: 30px; }
+  .card.tilt { transform: none; }
+  .players { order: -1; padding: 14px; }
+  .players ul { display: flex; overflow-x: auto; gap: 14px; padding-bottom: 4px; }
+  .player { flex-direction: column; align-items: center; text-align: center; gap: 2px; min-width: 76px; }
+  .who { align-items: center; max-width: 90px; }
+  .who small { display: none; }
+  .pts { font-size: 20px; line-height: 1; }
+  .who i { font-size: 13px; }
+  .room-top { gap: 7px; flex-wrap: nowrap; }
+  .room-chip, .round-chip { padding: 3px 10px; font-size: 13px; white-space: nowrap; }
+  .mini-logo .clip { font-size: 17px; padding: 1px 5px; }
+  .leave { font-size: 14px; }
+  h2, .vote-head h2 { font-size: 23px; }
+  .prompt { padding: 26px 18px 18px; }
+  .clip { font-size: 17px; }
+  .papers { grid-template-columns: 1fr; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}
