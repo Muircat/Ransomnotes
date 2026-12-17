@@ -42,6 +42,7 @@ const state = {
   hand: null,         // MY word pile + note (only I can see it)
   notes: [],          // the notes, once voting starts
   myVote: null,       // id of the note I voted for
+  solo: null,         // solo game: { prompt, note, done } — lives only on this phone
   here: new Set(),    // ids of players whose page is open right now
   hereKnown: false,   // false until we've heard who's here
   ready: false,       // connected and signed in
@@ -152,9 +153,9 @@ function render() {
   drawQueued = true;
   requestAnimationFrame(() => {
     drawQueued = false;
-    const screen = !state.code || !state.room ? 'home' : phase();
-    document.body.dataset.phase = screen;
-    const draw = { home: homeScreen, lobby: lobbyScreen, writing: writingScreen, voting: votingScreen, results: resultsScreen, gameover: resultsScreen }[screen] || lobbyScreen;
+    const screen = state.solo ? 'solo' : !state.code || !state.room ? 'home' : phase();
+    document.body.dataset.phase = state.solo ? (state.solo.done ? 'results' : 'writing') : screen;
+    const draw = { solo: soloScreen, home: homeScreen, lobby: lobbyScreen, writing: writingScreen, voting: votingScreen, results: resultsScreen, gameover: resultsScreen }[screen] || lobbyScreen;
     $('#app').innerHTML = draw() + errorBox();
   });
 }
@@ -187,6 +188,8 @@ function homeScreen() {
         <button class="btn go" ${off}>Jump in</button>
       </form>
     </div>
+
+    <p class="solo-link">No mates about? <button class="linkish" data-act="solo">Play on your own</button></p>
 
     ${saved && state.ready ? `<p class="rejoin">Left in a hurry? <button class="linkish" data-act="rejoin" data-code="${esc(saved)}">Get back into room ${esc(saved)}</button></p>` : ''}
 
@@ -240,8 +243,23 @@ function playersBox() {
     </aside>`;
 }
 
-function promptCard() {
-  return `<section class="prompt"><span class="tape"></span><p>${esc(state.room.prompt)}</p></section>`;
+function promptCard(text = state.room.prompt) {
+  return `<section class="prompt"><span class="tape"></span><p>${esc(text)}</p></section>`;
+}
+
+// The note board, the word pile and a bar along the bottom.
+// Used by both the online writing screen and solo play.
+function noteBuilder(note, bar) {
+  const words = note.answer;
+  return `
+    <div class="board">
+      <div class="board-head"><h2>Your note</h2>${words.length ? '<button class="linkish" data-act="clear">start again</button>' : ''}</div>
+      <div class="note-words">${words.length
+        ? words.map((w, i) => clip(w, `data-act="unpick" data-i="${i}" title="Tap to take it back"`, 'button')).join('')
+        : '<p class="empty">Tap words below to stick them here. Tap a stuck word to peel it off.</p>'}</div>
+    </div>
+    <div class="pile">${note.hand.map((w, i) => clip(w, `data-act="pick" data-i="${i}"`, 'button')).join('')}</div>
+    <div class="send-bar">${bar}</div>`;
 }
 
 function lobbyScreen() {
@@ -281,20 +299,11 @@ function writingScreen() {
   } else if (!note) {
     body = `<div class="card waiting"><h2>Cutting up magazines…</h2></div>`;
   } else {
-    const words = note.answer;
-    body = `
-      <div class="board">
-        <div class="board-head"><h2>Your note</h2>${words.length ? '<button class="linkish" data-act="clear">start again</button>' : ''}</div>
-        <div class="note-words">${words.length
-          ? words.map((w, i) => clip(w, `data-act="unpick" data-i="${i}" title="Tap to take it back"`, 'button')).join('')
-          : '<p class="empty">Tap words below to stick them here. Tap a stuck word to peel it off.</p>'}</div>
-      </div>
-      <div class="pile">${note.hand.map((w, i) => clip(w, `data-act="pick" data-i="${i}"`, 'button')).join('')}</div>
-      <div class="send-bar">
-        ${timer}
-        <span class="send-hint">${words.length ? `${words.length} word${words.length === 1 ? '' : 's'}` : 'Nothing yet'}</span>
-        <button class="btn go" data-act="send" ${words.length ? '' : 'disabled'}>Send it</button>
-      </div>`;
+    const count = note.answer.length;
+    body = noteBuilder(note, `
+      ${timer}
+      <span class="send-hint">${count ? `${count} word${count === 1 ? '' : 's'}` : 'Nothing yet'}</span>
+      <button class="btn go" data-act="send" ${count ? '' : 'disabled'}>Send it</button>`);
   }
   return `${roomTop()}<div class="room"><section>${promptCard()}${body}</section>${playersBox()}</div>`;
 }
@@ -372,6 +381,63 @@ function resultsScreen() {
       </section>
       ${playersBox()}
     </div>`;
+}
+
+
+// Solo play: no room, no timer, no votes. Just you and the words.
+function soloScreen() {
+  const { prompt, note, done } = state.solo;
+  const top = `
+    <header class="room-top">
+      <a class="mini-logo" href="./" aria-label="Ransom Notes home">${cutout('RN')}</a>
+      <span class="round-chip">Solo</span>
+      <button class="linkish leave" data-act="solo-quit">Back</button>
+    </header>`;
+
+  if (done) {
+    return `${top}
+      <section class="solo">
+        ${promptCard(prompt)}
+        <div class="papers solo-paper">
+          <div class="paper won">
+            <span class="paper-words">${note.answer.map((w) => clip(w)).join('')}</span>
+            <span class="stamp">SENT</span>
+          </div>
+        </div>
+        <div class="solo-buttons">
+          <button class="btn go big" data-act="solo-new">Another one</button>
+          <button class="btn" data-act="solo-copy">Copy it</button>
+          <button class="linkish" data-act="solo-edit">Keep fiddling</button>
+        </div>
+      </section>`;
+  }
+
+  const count = note.answer.length;
+  return `${top}
+    <section class="solo">
+      ${promptCard(prompt)}
+      ${noteBuilder(note, `
+        <button class="btn small" data-act="solo-new">Skip</button>
+        <span class="send-hint">${count ? `${count} word${count === 1 ? '' : 's'}` : 'Nothing yet'}</span>
+        <button class="btn go" data-act="solo-done" ${count ? '' : 'disabled'}>Done</button>`)}
+    </section>`;
+}
+
+function startSolo() {
+  state.solo = { prompt: newPrompt(state.solo?.prompt), note: { hand: makeHand(), answer: [] }, done: false };
+  state.error = '';
+  render();
+  scrollTo(0, 0);
+}
+
+async function copySolo() {
+  const text = `${state.solo.prompt}\n\n"${state.solo.note.answer.join(' ')}"`;
+  try {
+    await navigator.clipboard.writeText(text);
+    toast('Copied. Go on, send it to someone.');
+  } catch {
+    toast("Couldn't copy on this browser.");
+  }
 }
 
 
@@ -529,12 +595,16 @@ async function startRound() {
 // Move a word between my pile and my note. Shows instantly, then
 // saves a moment later, so tapping fast doesn't spam the database.
 function moveWord(from, to, index) {
-  const note = myNote();
-  if (!note || me()?.sent) return;
+  const note = state.solo ? state.solo.note : myNote();
+  if (!note || (!state.solo && me()?.sent)) return;
   const source = [...note[from]];
   const target = [...note[to]];
   if (source[index] === undefined) return;
   target.push(...source.splice(index, 1));
+  if (state.solo) {               // solo notes stay on this phone, nothing to save
+    state.solo.note = { [from]: source, [to]: target };
+    return render();
+  }
   state.hand = { ...note, [from]: source, [to]: target };
   unsavedEdits++;
   render();
@@ -554,6 +624,11 @@ async function saveDraft() {
 }
 
 function clearNote() {
+  if (state.solo) {
+    const { hand, answer } = state.solo.note;
+    state.solo.note = { hand: [...hand, ...answer], answer: [] };
+    return render();
+  }
   const note = myNote();
   if (!note) return;
   state.hand = { ...note, hand: [...note.hand, ...note.answer], answer: [] };
@@ -606,11 +681,17 @@ const actions = {
   'make-host': (btn) => call('make_host', { p_user: btn.dataset.uid }).then(() => toast(`${nameOf(btn.dataset.uid)} is in charge now.`)),
   'take-host': () => call('take_host').then(() => toast("You're the host now.")),
   dismiss: () => { state.error = ''; render(); },
+  solo: startSolo,
+  'solo-new': startSolo,
+  'solo-done': () => { state.solo.done = true; render(); scrollTo(0, 0); },
+  'solo-edit': () => { state.solo.done = false; render(); },
+  'solo-copy': copySolo,
+  'solo-quit': () => { state.solo = null; render(); },
 };
 
 // Word taps are instant and local; everything else waits for the
 // database and shows the buttons as disabled meanwhile.
-const instant = new Set(['pick', 'unpick', 'clear', 'dismiss', 'copy']);
+const instant = new Set(['pick', 'unpick', 'clear', 'dismiss', 'copy', 'solo', 'solo-new', 'solo-done', 'solo-edit', 'solo-copy', 'solo-quit']);
 
 async function run(task) {
   if (state.busy) return;

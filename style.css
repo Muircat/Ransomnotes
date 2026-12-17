@@ -76,7 +76,7 @@ small { font: 500 14px 'Rubik', sans-serif; opacity: .7; }
   transition: transform .06s, box-shadow .06s;
 }
 .btn:active:not(:disabled) { transform: translateY(5px); box-shadow: 0 1px 0 var(--ink); }
-.btn:disabled { cursor: not-allowed; background: #ddd5e3; color: #7d7186; }
+.btn:disabled, .btn.go:disabled { cursor: not-allowed; background: #ddd5e3; color: #7d7186; }
 .btn.go { background: var(--mint); }
 .btn.big { font-size: 27px; padding: 16px 30px 18px; }
 .btn.small { font-size: 16px; padding: 8px 14px 10px; border-width: 3px; box-shadow: 0 4px 0 var(--ink); }
@@ -307,6 +307,18 @@ button.paper:disabled { cursor: default; }
 .champ { text-align: center; background: var(--pink); color: var(--white); }
 .champ h1 { font-size: clamp(42px, 9vw, 80px); text-shadow: 4px 4px 0 var(--ink); }
 .champ .scrawl { color: var(--white); }
+
+
+/* ---------- Solo play ---------- */
+
+.solo { max-width: 760px; margin: 0 auto; }
+.solo-link { text-align: center; margin: 26px 0 0; color: var(--white); font-size: 19px; font-weight: 700; text-shadow: 1px 1px 0 var(--ink); }
+.solo-link .linkish { color: var(--sun); }
+.solo-paper { grid-template-columns: 1fr; }
+.solo-paper .paper { padding: 40px 26px 30px; }
+.solo-paper .clip { font-size: 24px; }
+.solo-buttons { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; }
+.solo-buttons .linkish { color: var(--white); text-shadow: 1px 1px 0 var(--ink); }
 
 
 /* ---------- Messages ---------- */
