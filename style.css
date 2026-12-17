@@ -205,25 +205,18 @@ input::placeholder { color: #b5abbd; }
 .big-code .clip { font-size: clamp(38px, 9vw, 70px); padding: 2px 12px 6px; margin: 0 3px; }
 
 
-/* ---------- The prompt: a note taped to the screen ---------- */
+/* ---------- The prompt card ---------- */
 
 .prompt {
   position: relative;
   background: var(--white);
   border: var(--line);
   box-shadow: var(--pop);
-  padding: 30px 24px 22px;
+  padding: 24px;
   margin-bottom: 24px;
   transform: rotate(-.8deg);
 }
 .prompt p { margin: 0; font-family: 'Bowlby One', sans-serif; font-size: clamp(22px, 3.6vw, 32px); line-height: 1.15; }
-.tape {
-  position: absolute; top: -16px; left: 50%;
-  width: 120px; height: 32px; margin-left: -60px;
-  background: rgba(255, 240, 170, .85);
-  border-left: 2px dashed rgba(0, 0, 0, .15); border-right: 2px dashed rgba(0, 0, 0, .15);
-  transform: rotate(-3deg);
-}
 
 
 /* ---------- Writing ---------- */
@@ -315,7 +308,7 @@ button.paper:disabled { cursor: default; }
 .solo-link { text-align: center; margin: 26px 0 0; color: var(--white); font-size: 19px; font-weight: 700; text-shadow: 1px 1px 0 var(--ink); }
 .solo-link .linkish { color: var(--sun); }
 .solo-paper { grid-template-columns: 1fr; }
-.solo-paper .paper { padding: 40px 26px 30px; }
+.solo-paper .paper { padding: 30px 26px; }
 .solo-paper .clip { font-size: 24px; }
 .solo-buttons { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; }
 .solo-buttons .linkish { color: var(--white); text-shadow: 1px 1px 0 var(--ink); }
@@ -361,7 +354,7 @@ button.paper:disabled { cursor: default; }
   .mini-logo .clip { font-size: 17px; padding: 1px 5px; }
   .leave { font-size: 14px; }
   h2, .vote-head h2 { font-size: 23px; }
-  .prompt { padding: 26px 18px 18px; }
+  .prompt { padding: 20px 18px; }
   .clip { font-size: 17px; }
   .papers { grid-template-columns: 1fr; }
 }

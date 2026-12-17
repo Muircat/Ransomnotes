@@ -244,7 +244,7 @@ function playersBox() {
 }
 
 function promptCard(text = state.room.prompt) {
-  return `<section class="prompt"><span class="tape"></span><p>${esc(text)}</p></section>`;
+  return `<section class="prompt"><p>${esc(text)}</p></section>`;
 }
 
 // The note board, the word pile and a bar along the bottom.
@@ -401,7 +401,6 @@ function soloScreen() {
         <div class="papers solo-paper">
           <div class="paper won">
             <span class="paper-words">${note.answer.map((w) => clip(w)).join('')}</span>
-            <span class="stamp">SENT</span>
           </div>
         </div>
         <div class="solo-buttons">
