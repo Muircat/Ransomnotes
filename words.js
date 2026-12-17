@@ -111,3 +111,69 @@ export const WORDS = {
 
 // How many magnets each player gets from each pile (75 in total).
 export const HAND_MIX = { filler: 31, verbs: 18, descriptors: 11, nouns: 9, phrases: 6 };
+
+// ---------- Family friendly mode ----------
+// Used instead of the prompts above when "Family friendly" is switched on.
+export const CLEAN_PROMPTS = [
+  "Inform a party host that you've clogged their toilet.",
+  "Explain to a police officer why there's a goat in your car.",
+  "Confess to your sister that you've been using her toothbrush.",
+  'Tell your friend their new haircut is absolutely terrible.',
+  "Tell your friend you've sold their sofa online.",
+  "Tell the host you've broken something extremely expensive.",
+  'Explain why you have been banned from the local swimming pool.',
+  "Tell your neighbour you've been borrowing their garden gnomes.",
+  'Tell your teacher why there is a traffic cone in your bedroom.',
+  'Explain to your dentist why you have been avoiding appointments for five years.',
+  'Tell the bride why you have accidentally ruined her wedding dress.',
+  'Tell a stranger why you have accidentally taken their dog home.',
+  'Explain why you have been caught having a conversation with yourself in public.',
+  'Tell the group chat why you accidentally liked a photo from 2013.',
+  'Apologise to the neighbours for the inflatable pool incident.',
+  'Tell your family why the dog knows your most embarrassing secret.',
+  'Explain why you have been secretly living in the garden shed.',
+  'Tell your teacher why you have changed your name to Lord of Darkness.',
+  'Explain to a vicar why you need to borrow a priest costume.',
+  'Tell your friend why you have brought a suitcase full of ham.',
+  'Confess to the class that you have been using a fake accent for six years.',
+  'Explain to your teacher why the hamster is wearing your homework.',
+  "Tell your grandma why her cake ended up on the ceiling.",
+  'Explain why you turned up to school in your pyjamas.',
+  'Tell your mum why the washing machine is full of jelly.',
+  'Explain to the headteacher why there is a pigeon in the classroom.',
+  "Tell your dad you've accidentally painted the cat.",
+  'Explain to the bus driver why you are dressed as a banana.',
+  'Tell your brother what really happened to his football.',
+  'Explain why you have eaten the whole birthday cake.',
+  'Tell the zookeeper why a penguin followed you home.',
+  'Apologise to the dinner lady for the custard explosion.',
+  "Tell your friends you've been secretly practising magic tricks on the dog.",
+  'Explain to the librarian why the book smells of cheese.',
+  'Tell your family why you need to borrow a llama for the weekend.',
+  'Explain why your science project escaped.',
+  'Tell your aunt why you hid broccoli in her handbag.',
+  'Explain to your neighbour why their trampoline is on your roof.',
+  "Tell your coach you've forgotten how to run.",
+  'Explain why the snowman in the garden looks exactly like your teacher.',
+  'Tell your grandad why his false teeth are in the fish tank.',
+  'Explain to the pizza delivery person why you only have buttons to pay with.',
+  'Tell the class why you brought a goose to show and tell.',
+  'Explain why there is slime on the ceiling.',
+  "Tell your best friend you've been pretending to like their singing."
+];
+
+// Words taken out of the piles when "Family friendly" is on.
+export const CLEAN_SKIP = `
+  bloody fucking damn shit piss fuck fucked shag shagged seduce seduced flirt flirted horny naked drunk hungover
+  unfaithful filthy affair mistress lover divorce divorced marry married penis vagina condom dildo arse tits boobs
+  knob dick balls bum bumhole arsehole pregnancy wine beer vodka whisky champagne pub nightclub bartender drink drank
+  smoke smoked blackmail slap slapped punch punched arrested criminal thief devil evil stand mortgage solicitor lawyer
+`.trim().split(/\s+/);
+export const CLEAN_SKIP_PHRASES = ['what the hell', 'oh my God', 'for fuck sake', 'his wife', 'her husband', 'the whole pub', 'with my boss', 'my ex', 'one night only'];
+
+// Extra words added to the piles when "Family friendly" is on.
+export const CLEAN_EXTRAS = {
+  nouns: `bogey fart pants homework teacher headteacher school classroom lunchbox trampoline slime pyjamas grandma grandad
+          llama penguin jelly custard broccoli snowman football bicycle sandcastle volcano pirate`,
+  phrases: ['oh dear', 'in my defence', 'it was the dog', 'for science', 'at school', 'in the playground', 'cross my heart'],
+};

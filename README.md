@@ -12,6 +12,7 @@ A mobile-friendly multiplayer word-magnet party game for **2–6 players**, each
 - The game moves itself along once everyone's done or the timer ends. The host only presses Start and Next round.
 - Refreshing the page drops you straight back into your room with your draft intact.
 - If the host disappears, anyone can take over from the player list.
+- **Family friendly** switch on the home screen (and for the host in the lobby): its own set of prompts, no swearing or rude words, plus some extra kid-friendly ones. Edit the lists at the bottom of `words.js`.
 - No one about? **Play on your own** from the home screen: a prompt, a pile of words, no timer and no judging. It runs entirely on your phone and doesn't need Supabase.
 
 ## Setting it up (about 10 minutes, once)

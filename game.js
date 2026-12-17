@@ -9,7 +9,7 @@
 // ============================================================
 
 import { SUPABASE_URL, SUPABASE_KEY } from './supabase-config.js';
-import { PROMPTS, WORDS, HAND_MIX } from './words.js';
+import { PROMPTS, WORDS, HAND_MIX, CLEAN_PROMPTS, CLEAN_SKIP, CLEAN_SKIP_PHRASES, CLEAN_EXTRAS } from './words.js';
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.1/+esm';
 
 
@@ -23,9 +23,15 @@ const CODE_LENGTH = 5;
 const CODE_LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ'; // no I or O, they look like 1 and 0
 
 // Turn the space-separated word piles into lists once, at load time.
+const toList = (words) => Array.isArray(words) ? words : words.trim().split(/\s+/);
 const PILES = {};
-for (const [pile, words] of Object.entries(WORDS)) {
-  PILES[pile] = Array.isArray(words) ? words : words.trim().split(/\s+/);
+for (const [pile, words] of Object.entries(WORDS)) PILES[pile] = toList(words);
+
+// The family friendly piles: same words minus the rude ones, plus a few extras.
+const skip = new Set([...CLEAN_SKIP, ...CLEAN_SKIP_PHRASES]);
+const CLEAN_PILES = {};
+for (const [pile, words] of Object.entries(PILES)) {
+  CLEAN_PILES[pile] = [...words.filter((w) => !skip.has(w)), ...toList(CLEAN_EXTRAS[pile] || [])];
 }
 
 
@@ -43,6 +49,7 @@ const state = {
   notes: [],          // the notes, once voting starts
   myVote: null,       // id of the note I voted for
   solo: null,         // solo game: { prompt, note, done } — lives only on this phone
+  cleanPref: localStorage.getItem('rn_clean') === '1', // family friendly switch on the home screen
   here: new Set(),    // ids of players whose page is open right now
   hereKnown: false,   // false until we've heard who's here
   ready: false,       // connected and signed in
@@ -94,18 +101,29 @@ function cutout(text) {
   return [...text].map((letter, i) => letter === ' ' ? '<span class="gap"></span>' : clip(letter, '', 'span', letter + i * 7)).join('');
 }
 
-function makeHand() {
+function makeHand(clean) {
+  const piles = clean ? CLEAN_PILES : PILES;
   const hand = [];
   for (const [pile, count] of Object.entries(HAND_MIX)) {
-    for (let i = 0; i < count; i++) hand.push(pick(PILES[pile]));
+    for (let i = 0; i < count; i++) hand.push(pick(piles[pile]));
   }
   return hand.sort(() => Math.random() - 0.5);
 }
 
-function newPrompt(last) {
-  let prompt = pick(PROMPTS);
-  while (prompt === last && PROMPTS.length > 1) prompt = pick(PROMPTS);
+function newPrompt(last, clean) {
+  const prompts = clean ? CLEAN_PROMPTS : PROMPTS;
+  let prompt = pick(prompts);
+  while (prompt === last && prompts.length > 1) prompt = pick(prompts);
   return prompt;
+}
+
+// The family friendly on/off switch. Only the host can flip it in a room.
+function cleanSwitch(on, canFlip = true) {
+  return `
+    <button class="switch" role="switch" aria-checked="${on}" data-act="toggle-clean" ${canFlip ? '' : 'disabled'}>
+      <span class="knob"></span>
+      <span class="switch-text"><b>Family friendly</b><small>${on ? 'No swearing, nothing rude' : 'Off: anything goes'}</small></span>
+    </button>`;
 }
 
 const player = (id) => state.players.find((p) => p.id === id);
@@ -172,6 +190,8 @@ function homeScreen() {
       <h1 class="logo">${cutout('RANSOM NOTES')}</h1>
       <p class="tagline">Get a horrible situation. Get a pile of words. Glue together the worst possible thing to say. Your mates vote on it.</p>
     </section>
+
+    <div class="home-switch">${cleanSwitch(state.cleanPref)}</div>
 
     <div class="home-cards">
       <form class="card" data-form="create">
@@ -267,8 +287,9 @@ function lobbyScreen() {
   const action = isHost()
     ? `<h2>Everyone in?</h2>
        <p>You need at least 2 players. Up to ${MAX_PLAYERS} can play.</p>
+       ${cleanSwitch(Boolean(state.room.clean))}
        <button class="btn go big" data-act="start" ${count < 2 || state.busy ? 'disabled' : ''}>${count < 2 ? 'Waiting for mates…' : "Everybody's in!"}</button>`
-    : `<h2>Sit tight</h2><p>${esc(nameOf(state.room.host))} starts the game when everyone's here.</p>`;
+    : `<h2>Sit tight</h2><p>${esc(nameOf(state.room.host))} starts the game when everyone's here.</p>${cleanSwitch(Boolean(state.room.clean), false)}`;
   return `${roomTop()}
     <div class="room">
       <section>
@@ -423,7 +444,8 @@ function soloScreen() {
 }
 
 function startSolo() {
-  state.solo = { prompt: newPrompt(state.solo?.prompt), note: { hand: makeHand(), answer: [] }, done: false };
+  const clean = state.cleanPref;
+  state.solo = { prompt: newPrompt(state.solo?.prompt, clean), note: { hand: makeHand(clean), answer: [] }, done: false };
   state.error = '';
   render();
   scrollTo(0, 0);
@@ -506,7 +528,7 @@ function connectToRoom(code) {
 function makeHandIfNeeded() {
   const round = state.room?.round;
   if (phase() !== 'writing' || state.hand?.round === round || me()?.sent) return;
-  state.hand = { round, hand: makeHand(), answer: [] };
+  state.hand = { round, hand: makeHand(state.room.clean), answer: [] };
   unsavedEdits++;
   saveDraft();
 }
@@ -545,6 +567,7 @@ async function createRoom(name) {
   const { error } = await sb.rpc('create_room', { p_code: code, p_name: name });
   if (error) throw new Error(error.message);
   enterRoom(code);
+  if (state.cleanPref) await setClean(true);
 }
 
 async function joinRoom(name, code) {
@@ -581,6 +604,23 @@ function goHome(message = '') {
   render();
 }
 
+async function setClean(on) {
+  try {
+    await call('set_clean', { p_on: on });
+  } catch (err) {
+    // The database is missing the family friendly update from supabase-setup.sql.
+    if (/set_clean|schema cache/.test(err.message)) throw new Error('Family friendly mode needs the latest supabase-setup.sql run in Supabase.');
+    throw err;
+  }
+}
+
+function toggleClean() {
+  if (state.code) return setClean(!state.room.clean);
+  state.cleanPref = !state.cleanPref;
+  localStorage.setItem('rn_clean', state.cleanPref ? '1' : '0');
+  render();
+}
+
 async function leaveRoom() {
   await call('leave_room');
   goHome();
@@ -588,7 +628,7 @@ async function leaveRoom() {
 
 async function startRound() {
   hostDidStep = '';
-  await call('start_round', { p_prompt: newPrompt(state.room.prompt), p_seconds: WRITE_SECONDS });
+  await call('start_round', { p_prompt: newPrompt(state.room.prompt, state.room.clean), p_seconds: WRITE_SECONDS });
 }
 
 // Move a word between my pile and my note. Shows instantly, then
@@ -680,6 +720,7 @@ const actions = {
   'make-host': (btn) => call('make_host', { p_user: btn.dataset.uid }).then(() => toast(`${nameOf(btn.dataset.uid)} is in charge now.`)),
   'take-host': () => call('take_host').then(() => toast("You're the host now.")),
   dismiss: () => { state.error = ''; render(); },
+  'toggle-clean': toggleClean,
   solo: startSolo,
   'solo-new': startSolo,
   'solo-done': () => { state.solo.done = true; render(); scrollTo(0, 0); },

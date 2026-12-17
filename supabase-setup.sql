@@ -64,6 +64,9 @@ create table if not exists votes (
   primary key (room_code, round, voter_id)
 );
 
+-- Added later: family friendly mode. (Safe to run on an existing database.)
+alter table rooms add column if not exists clean boolean not null default false;
+
 alter table rooms   enable row level security;
 alter table players enable row level security;
 alter table hands   enable row level security;
@@ -260,6 +263,16 @@ begin
   end if;
 end $$;
 
+-- Family friendly on/off. Host only, and only between games.
+create or replace function set_clean(p_code text, p_on boolean) returns void
+language plpgsql security definer set search_path = public as $$
+declare r rooms;
+begin
+  r := load_room(p_code, true);
+  if r.phase <> 'lobby' then raise exception 'You can only change that before the game starts.'; end if;
+  update rooms set clean = p_on, version = version + 1 where code = p_code;
+end $$;
+
 create or replace function new_game(p_code text) returns void
 language plpgsql security definer set search_path = public as $$
 begin
@@ -285,7 +298,8 @@ begin
   return json_build_object(
     'now', now(),
     'room', json_build_object('code', r.code, 'host', r.host_id, 'phase', r.phase, 'round', r.round,
-                              'gameRound', r.game_round, 'prompt', r.prompt, 'deadline', r.deadline),
+                              'gameRound', r.game_round, 'prompt', r.prompt, 'deadline', r.deadline,
+                              'clean', r.clean),
     'players', (
       select coalesce(json_agg(json_build_object(
         'id', user_id, 'name', name, 'score', score,
@@ -318,7 +332,7 @@ begin
     'is_member(text)', 'create_room(text, text)', 'join_room(text, text)',
     'leave_room(text)', 'kick_player(text, uuid)', 'make_host(text, uuid)', 'take_host(text)',
     'start_round(text, text, int)', 'save_hand(text, int, jsonb, jsonb)', 'send_note(text, jsonb)',
-    'cast_vote(text, bigint)', 'advance(text, text, int)', 'new_game(text)', 'get_state(text)'
+    'cast_vote(text, bigint)', 'advance(text, text, int)', 'set_clean(text, boolean)', 'new_game(text)', 'get_state(text)'
   ] loop
     execute format('revoke execute on function %s from public, anon', f);
     execute format('grant execute on function %s to authenticated', f);
