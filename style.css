@@ -318,14 +318,16 @@ button.paper:disabled { cursor: default; }
   transition: background .15s;
 }
 .knob::after {
-  content: ''; position: absolute; top: 2px; left: 2px;
+  content: ''; position: absolute; top: 50%; left: 2px;
+  box-sizing: border-box;
   width: 20px; height: 20px;
   background: var(--white); border: 3px solid var(--ink); border-radius: 50%;
+  transform: translateY(-50%);
   transition: transform .15s;
 }
 .switch[aria-checked="true"] .knob { background: var(--mint); }
-.switch[aria-checked="true"] .knob::after { transform: translateX(22px); }
-.switch-text { display: flex; flex-direction: column; line-height: 1.2; }
+.switch[aria-checked="true"] .knob::after { transform: translate(24px, -50%); }
+.switch-text { display: flex; flex-direction: column; line-height: 1.2; min-width: 165px; }
 .switch-text small { font-size: 13px; }
 .home-switch { text-align: center; margin: -8px 0 22px; }
 .home-switch .switch { margin: 0; box-shadow: 0 4px 0 var(--ink); }
