@@ -1,22 +1,22 @@
 // ============================================================
 //  RANSOM NOTES — game logic
 //  Read top to bottom: settings → state → helpers → screens →
-//  live updates from Firebase → things players do → timer → start.
+//  talking to Supabase → things players do → timer → start.
+//
+//  The rules (who can see what, scoring) live in the database,
+//  in supabase-setup.sql. This file draws the screens and calls
+//  those database functions.
 // ============================================================
 
-import { firebaseConfig } from './firebase-config.js';
+import { SUPABASE_URL, SUPABASE_KEY } from './supabase-config.js';
 import { PROMPTS, WORDS, HAND_MIX } from './words.js';
-import { initializeApp } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-app.js';
-import { getAuth, signInAnonymously, connectAuthEmulator } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-auth.js';
-import {
-  getDatabase, ref, get, update, remove, onValue, onDisconnect, connectDatabaseEmulator
-} from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-database.js';
+import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.1/+esm';
 
 
 // ---------- 1. Settings (change these to tweak the game) ----------
 
-const MAX_PLAYERS = 6;
-const WIN_SCORE = 5;
+const MAX_PLAYERS = 6;       // also set in supabase-setup.sql (join_room)
+const WIN_SCORE = 5;         // also set in supabase-setup.sql (advance)
 const WRITE_SECONDS = 90;
 const VOTE_SECONDS = 45;
 const CODE_LENGTH = 5;
@@ -35,21 +35,16 @@ const params = new URLSearchParams(location.search);
 const cleanCode = (text = '') => text.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
 
 const state = {
-  uid: null,          // this browser's anonymous Firebase id
+  uid: null,          // this browser's anonymous player id
   code: null,         // room code we're in (null = home screen)
-  meta: null,         // room info: host, phase, round, prompt, deadline…
-  players: {},        // everyone in the room
-  mine: null,         // MY private hand + note (nobody else can read it)
-  mineLoaded: false,
-  submitted: {},      // who has sent a note this round
-  voted: {},          // who has voted this round
-  submissions: {},    // the notes (only readable once voting starts)
-  votes: {},          // the votes (only readable once results start)
-  votesLoaded: false,
-  notesLoaded: false,
-  myVote: null,       // who I voted for (votes stay secret on the server until results)
-  online: false,
-  ready: false,       // Firebase connected and signed in
+  room: null,         // host, phase, round, prompt, deadline…
+  players: [],        // everyone in the room, in joining order
+  hand: null,         // MY word pile + note (only I can see it)
+  notes: [],          // the notes, once voting starts
+  myVote: null,       // id of the note I voted for
+  here: new Set(),    // ids of players whose page is open right now
+  hereKnown: false,   // false until we've heard who's here
+  ready: false,       // connected and signed in
   busy: false,
   error: '',
   form: {
@@ -58,13 +53,12 @@ const state = {
   },
 };
 
-let auth, db;
-let serverOffset = 0;   // difference between our clock and Firebase's clock
-let roomListeners = [];
-let phaseListeners = [];
-let phaseKey = '';
+let sb = null;          // the Supabase client
+let channel = null;     // live connection to the current room
+let serverOffset = 0;   // difference between our clock and the server's
 let hostDidStep = '';   // stops the host doing the same automatic step twice
 let draftTimer = null;
+let unsavedEdits = 0;   // word moves not yet saved
 let autoSentRound = 0;
 
 
@@ -73,7 +67,6 @@ let autoSentRound = 0;
 const $ = (selector) => document.querySelector(selector);
 const now = () => Date.now() + serverOffset;
 const pick = (list) => list[Math.floor(Math.random() * list.length)];
-const roomRef = (...path) => ref(db, ['rooms', state.code, ...path].join('/'));
 
 function esc(text = '') {
   return String(text).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -114,34 +107,24 @@ function newPrompt(last) {
   return prompt;
 }
 
-// Players sorted by when they joined, so everyone sees the same order.
-function playerIds() {
-  return Object.keys(state.players).sort((a, b) => (state.players[a].joinedAt || 0) - (state.players[b].joinedAt || 0));
-}
-const nameOf = (uid) => state.players[uid]?.name || 'Someone';
-const scoreOf = (uid) => Number(state.players[uid]?.score || 0);
-const isHost = () => state.meta?.hostUid === state.uid;
-const phase = () => state.meta?.phase || 'lobby';
-const secondsLeft = () => Math.max(0, Math.ceil((Number(state.meta?.deadline || 0) - now()) / 1000));
-const myNote = () => (state.mine?.round === state.meta?.round ? state.mine : null);
-const notes = () => playerIds().filter((uid) => state.submissions[uid]?.answer).map((uid) => ({ uid, words: state.submissions[uid].answer }));
+const player = (id) => state.players.find((p) => p.id === id);
+const nameOf = (id) => player(id)?.name || 'Someone';
+const scoreOf = (id) => player(id)?.score || 0;
+const isHere = (id) => !state.hereKnown || state.here.has(id);
+const isHost = () => state.room?.host === state.uid;
+const phase = () => state.room?.phase || 'lobby';
+const me = () => player(state.uid);
+const secondsLeft = () => Math.max(0, Math.ceil((Date.parse(state.room?.deadline || 0) - now()) / 1000));
+const myNote = () => (state.hand?.round === state.room?.round ? state.hand : null);
 
-// Count the votes. Everybody with the most votes wins the round.
-function countVotes() {
-  const tally = {};
-  for (const vote of Object.values(state.votes)) {
-    if (state.submissions[vote.targetUid] && state.players[vote.targetUid]) {
-      tally[vote.targetUid] = (tally[vote.targetUid] || 0) + 1;
-    }
-  }
-  const top = Math.max(0, ...Object.values(tally));
-  const winners = top > 0 ? Object.keys(tally).filter((uid) => tally[uid] === top) : [];
-  return { tally, winners };
+// Notes with the most votes win the round (several can tie).
+function winningNotes() {
+  const top = Math.max(0, ...state.notes.map((n) => n.votes || 0));
+  return top > 0 ? state.notes.filter((n) => n.votes === top) : [];
 }
 
 function isConfigured() {
-  const c = firebaseConfig || {};
-  return Boolean(c.apiKey && c.databaseURL && !c.apiKey.includes('PASTE_') && !c.databaseURL.includes('YOUR_'));
+  return Boolean(SUPABASE_URL && SUPABASE_KEY && !SUPABASE_URL.includes('YOUR-') && !SUPABASE_KEY.includes('PASTE_'));
 }
 
 let toastTimer;
@@ -169,7 +152,7 @@ function render() {
   drawQueued = true;
   requestAnimationFrame(() => {
     drawQueued = false;
-    const screen = !state.code || !state.meta ? 'home' : phase();
+    const screen = !state.code || !state.room ? 'home' : phase();
     document.body.dataset.phase = screen;
     const draw = { home: homeScreen, lobby: lobbyScreen, writing: writingScreen, voting: votingScreen, results: resultsScreen, gameover: resultsScreen }[screen] || lobbyScreen;
     $('#app').innerHTML = draw() + errorBox();
@@ -207,7 +190,7 @@ function homeScreen() {
 
     ${saved && state.ready ? `<p class="rejoin">Left in a hurry? <button class="linkish" data-act="rejoin" data-code="${esc(saved)}">Get back into room ${esc(saved)}</button></p>` : ''}
 
-    ${!isConfigured() ? `<div class="card setup"><h2>Nearly there</h2><p>The game needs a free Firebase project before rooms work. Paste your settings into <code>firebase-config.js</code> — <code>README.md</code> walks you through it in about ten minutes.</p></div>` : ''}
+    ${!isConfigured() ? `<div class="card setup"><h2>Nearly there</h2><p>The game needs a free Supabase project before rooms work. Paste your project URL and key into <code>supabase-config.js</code>. <code>README.md</code> walks you through it in about ten minutes.</p></div>` : ''}
 
     <ol class="how">
       <li><span class="num">1</span>Everyone gets the same awkward situation and their own pile of 75 words.</li>
@@ -217,58 +200,57 @@ function homeScreen() {
 }
 
 function roomTop() {
-  const round = state.meta.gameRound ? `Round ${state.meta.gameRound}` : 'Lobby';
+  const round = state.room.gameRound ? `Round ${state.room.gameRound}` : 'Lobby';
+  const live = channel?.state === 'joined';
   return `
     <header class="room-top">
       <a class="mini-logo" href="./" aria-label="Ransom Notes home">${cutout('RN')}</a>
       <button class="room-chip" data-act="copy" title="Copy invite link">Room <b>${esc(state.code)}</b></button>
       <span class="round-chip">${round}</span>
-      <span class="conn ${state.online ? 'on' : ''}" title="${state.online ? 'Connected' : 'Reconnecting…'}"></span>
+      <span class="conn ${live ? 'on' : ''}" title="${live ? 'Connected' : 'Reconnecting…'}"></span>
       <button class="linkish leave" data-act="leave">Leave</button>
     </header>`;
 }
 
 function playersBox() {
   const colours = ['#ffd23f', '#2ed47a', '#ff7eb6', '#57b8ff', '#ff8a3d', '#c59bff'];
-  const rows = playerIds().map((uid, i) => {
-    const p = state.players[uid];
-    const offline = p.online === false;
+  const rows = state.players.map((p, i) => {
+    const away = !isHere(p.id);
     let note = '';
-    if (uid === state.meta.hostUid) note = 'host';
-    if (phase() === 'writing' && state.submitted[uid]) note = 'done!';
-    if (phase() === 'voting' && state.voted[uid]) note = 'voted';
-    if (offline) note = 'gone quiet';
-    const controls = isHost() && uid !== state.uid
-      ? (offline ? `<button class="tiny" data-act="kick" data-uid="${uid}">kick</button>` : `<button class="tiny" data-act="make-host" data-uid="${uid}">make host</button>`)
+    if (p.id === state.room.host) note = 'host';
+    if (phase() === 'writing' && p.sent) note = 'done!';
+    if (phase() === 'voting' && p.voted) note = 'voted';
+    if (away) note = 'gone quiet';
+    const controls = isHost() && p.id !== state.uid
+      ? (away ? `<button class="tiny" data-act="kick" data-uid="${p.id}">kick</button>` : `<button class="tiny" data-act="make-host" data-uid="${p.id}">make host</button>`)
       : '';
     return `
-      <li class="player ${offline ? 'offline' : ''}">
-        <span class="face" style="--face:${colours[i % colours.length]}; --r:${(hash(uid) % 9) - 4}deg">${esc(nameOf(uid).slice(0, 1).toUpperCase())}</span>
-        <span class="who"><b>${esc(nameOf(uid))}${uid === state.uid ? ' <small>(you)</small>' : ''}</b>${note ? `<i>${note}</i>` : ''}</span>
-        <span class="pts">${scoreOf(uid)}</span>
+      <li class="player ${away ? 'offline' : ''}">
+        <span class="face" style="--face:${colours[i % colours.length]}; --r:${(hash(p.id) % 9) - 4}deg">${esc(p.name.slice(0, 1).toUpperCase())}</span>
+        <span class="who"><b>${esc(p.name)}${p.id === state.uid ? ' <small>(you)</small>' : ''}</b>${note ? `<i>${note}</i>` : ''}</span>
+        <span class="pts">${p.score}</span>
         ${controls}
       </li>`;
   }).join('');
-  const hostGone = state.players[state.meta.hostUid]?.online === false;
   return `
     <aside class="players card">
-      <h3>Players <small>${playerIds().length}/${MAX_PLAYERS}</small></h3>
+      <h3>Players <small>${state.players.length}/${MAX_PLAYERS}</small></h3>
       <ul>${rows}</ul>
-      ${hostGone && !isHost() ? '<button class="btn small" data-act="take-host">Host vanished — take over</button>' : ''}
+      ${!isHost() && !isHere(state.room.host) ? '<button class="btn small" data-act="take-host">Host vanished — take over</button>' : ''}
     </aside>`;
 }
 
 function promptCard() {
-  return `<section class="prompt"><span class="tape"></span><p>${esc(state.meta.prompt)}</p></section>`;
+  return `<section class="prompt"><span class="tape"></span><p>${esc(state.room.prompt)}</p></section>`;
 }
 
 function lobbyScreen() {
-  const count = playerIds().length;
+  const count = state.players.length;
   const action = isHost()
     ? `<h2>Everyone in?</h2>
        <p>You need at least 2 players. Up to ${MAX_PLAYERS} can play.</p>
        <button class="btn go big" data-act="start" ${count < 2 || state.busy ? 'disabled' : ''}>${count < 2 ? 'Waiting for mates…' : "Everybody's in!"}</button>`
-    : `<h2>Sit tight</h2><p>${esc(nameOf(state.meta.hostUid))} starts the game when everyone's here.</p>`;
+    : `<h2>Sit tight</h2><p>${esc(nameOf(state.room.host))} starts the game when everyone's here.</p>`;
   return `${roomTop()}
     <div class="room">
       <section>
@@ -285,24 +267,21 @@ function lobbyScreen() {
 
 function writingScreen() {
   const note = myNote();
-  const sent = state.submitted[state.uid];
-  const ids = playerIds();
-  const done = ids.filter((uid) => state.submitted[uid]).length;
+  const done = state.players.filter((p) => p.sent).length;
   const timer = `<span class="timer" id="timer">${secondsLeft()}</span>`;
   let body;
 
-  if (sent) {
+  if (me()?.sent) {
     body = `
       <div class="card waiting">
         ${timer}
         <h2>Sealed and sent.</h2>
-        <p>${done} of ${ids.length} notes are in. Waiting on the slowcoaches.</p>
+        <p>${done} of ${state.players.length} notes are in. Waiting on the slowcoaches.</p>
       </div>`;
   } else if (!note) {
     body = `<div class="card waiting"><h2>Cutting up magazines…</h2></div>`;
   } else {
-    const words = note.answer || [];
-    const hand = note.hand || [];
+    const words = note.answer;
     body = `
       <div class="board">
         <div class="board-head"><h2>Your note</h2>${words.length ? '<button class="linkish" data-act="clear">start again</button>' : ''}</div>
@@ -310,7 +289,7 @@ function writingScreen() {
           ? words.map((w, i) => clip(w, `data-act="unpick" data-i="${i}" title="Tap to take it back"`, 'button')).join('')
           : '<p class="empty">Tap words below to stick them here. Tap a stuck word to peel it off.</p>'}</div>
       </div>
-      <div class="pile">${hand.map((w, i) => clip(w, `data-act="pick" data-i="${i}"`, 'button')).join('')}</div>
+      <div class="pile">${note.hand.map((w, i) => clip(w, `data-act="pick" data-i="${i}"`, 'button')).join('')}</div>
       <div class="send-bar">
         ${timer}
         <span class="send-hint">${words.length ? `${words.length} word${words.length === 1 ? '' : 's'}` : 'Nothing yet'}</span>
@@ -321,19 +300,16 @@ function writingScreen() {
 }
 
 function votingScreen() {
-  const all = notes();
-  const voted = state.voted[state.uid];
-  const ids = playerIds();
-  const count = ids.filter((uid) => state.voted[uid]).length;
-  const canPickOwn = all.length < 3; // with only 2 notes, voting for yourself is allowed
-  const cards = all.map(({ uid, words }) => {
-    const mineNote = uid === state.uid;
-    const chosen = state.myVote === uid;
-    const blocked = voted || (mineNote && !canPickOwn);
+  const voted = me()?.voted;
+  const count = state.players.filter((p) => p.voted).length;
+  const canPickOwn = state.notes.length < 3; // with only 2 notes, voting for yourself is allowed
+  const cards = state.notes.map((n) => {
+    const chosen = state.myVote === n.id;
+    const blocked = voted || (n.mine && !canPickOwn);
     return `
-      <button class="paper ${chosen ? 'chosen' : ''}" data-act="vote" data-uid="${uid}" ${blocked ? 'disabled' : ''}>
-        ${mineNote ? '<span class="scrawl yours">yours</span>' : ''}
-        <span class="paper-words">${words.map((w) => clip(w)).join('')}</span>
+      <button class="paper ${chosen ? 'chosen' : ''}" data-act="vote" data-note="${n.id}" ${blocked ? 'disabled' : ''}>
+        ${n.mine ? '<span class="scrawl yours">yours</span>' : ''}
+        <span class="paper-words">${n.words.map((w) => clip(w)).join('')}</span>
         ${chosen ? '<span class="stamp">MY VOTE</span>' : ''}
       </button>`;
   }).join('');
@@ -345,7 +321,7 @@ function votingScreen() {
           <h2>${voted ? 'Vote locked in.' : 'Pick the best one.'}</h2>
           <span class="timer" id="timer">${secondsLeft()}</span>
         </div>
-        <p class="sub">${count} of ${ids.length} have voted. Nobody sees who wrote what until the end.</p>
+        <p class="sub">${count} of ${state.players.length} have voted. Nobody sees who wrote what until the end.</p>
         <div class="papers">${cards || '<div class="card"><h2>Nobody wrote anything.</h2><p>Bold strategy.</p></div>'}</div>
       </section>
       ${playersBox()}
@@ -354,34 +330,36 @@ function votingScreen() {
 
 function resultsScreen() {
   const over = phase() === 'gameover';
-  const counted = state.meta.scoredRound === state.meta.round;
-  const { tally, winners } = countVotes();
-  const sorted = notes().sort((a, b) => (tally[b.uid] || 0) - (tally[a.uid] || 0));
+  const winners = winningNotes();
+  const winnerNames = [...new Set(winners.map((n) => nameOf(n.author)))].map(esc).join(' &amp; ');
+  const sorted = [...state.notes].sort((a, b) => b.votes - a.votes);
 
-  let banner;
-  if (!counted) banner = '<h2>Counting votes…</h2>';
-  else if (!winners.length) banner = '<h2>Nobody voted.</h2><p>No points. Shameful.</p>';
-  else banner = `<p class="scrawl">${winners.length > 1 ? "It's a tie!" : 'This round goes to'}</p><h2 class="winner-name">${winners.map((uid) => esc(nameOf(uid))).join(' &amp; ')}</h2>`;
+  const banner = winners.length
+    ? `<p class="scrawl">${winners.length > 1 ? "It's a tie!" : 'This round goes to'}</p><h2 class="winner-name">${winnerNames}</h2>`
+    : '<h2>Nobody voted.</h2><p>No points. Shameful.</p>';
 
-  const champs = playerIds().filter((uid) => scoreOf(uid) >= WIN_SCORE);
+  const champs = state.players.filter((p) => p.score >= WIN_SCORE).map((p) => esc(p.name)).join(' &amp; ');
   const gameOverBanner = over ? `
     <div class="card champ">
       <p class="scrawl">and the winner is</p>
-      <h1>${champs.map((uid) => esc(nameOf(uid))).join(' &amp; ') || 'Everyone?'}</h1>
+      <h1>${champs || 'Everyone?'}</h1>
       <p>${WIN_SCORE} points. No apologies.</p>
-      ${isHost() ? '<button class="btn go big" data-act="new-game">Play again</button>' : `<p class="sub">Waiting for ${esc(nameOf(state.meta.hostUid))} to start another game.</p>`}
+      ${isHost() ? '<button class="btn go big" data-act="new-game">Play again</button>' : `<p class="sub">Waiting for ${esc(nameOf(state.room.host))} to start another game.</p>`}
     </div>` : '';
 
-  const cards = sorted.map(({ uid, words }) => `
-    <div class="paper ${winners.includes(uid) && counted ? 'won' : ''}">
-      <span class="paper-words">${words.map((w) => clip(w)).join('')}</span>
-      <span class="by"><span class="scrawl">— ${esc(nameOf(uid))}</span><b>${tally[uid] || 0} vote${tally[uid] === 1 ? '' : 's'}</b></span>
-      ${winners.includes(uid) && counted ? '<span class="stamp">WINNER</span>' : ''}
-    </div>`).join('');
+  const cards = sorted.map((n) => {
+    const won = winners.includes(n);
+    return `
+      <div class="paper ${won ? 'won' : ''}">
+        <span class="paper-words">${n.words.map((w) => clip(w)).join('')}</span>
+        <span class="by"><span class="scrawl">— ${esc(nameOf(n.author))}</span><b>${n.votes} vote${n.votes === 1 ? '' : 's'}</b></span>
+        ${won ? '<span class="stamp">WINNER</span>' : ''}
+      </div>`;
+  }).join('');
 
-  const next = !over && counted
-    ? (isHost() ? '<button class="btn go big" data-act="start">Next round</button>' : `<p class="sub">${esc(nameOf(state.meta.hostUid))} starts the next round.</p>`)
-    : '';
+  const next = over ? '' : isHost()
+    ? '<button class="btn go big" data-act="start">Next round</button>'
+    : `<p class="sub">${esc(nameOf(state.room.host))} starts the next round.</p>`;
 
   return `${roomTop()}
     <div class="room">
@@ -397,105 +375,92 @@ function resultsScreen() {
 }
 
 
-// ---------- 5. Live updates from Firebase ----------
+// ---------- 5. Talking to Supabase ----------
 
-function stopListening() {
-  [...roomListeners, ...phaseListeners].forEach((off) => off());
-  roomListeners = [];
-  phaseListeners = [];
-  phaseKey = '';
+// Runs one of the game functions from supabase-setup.sql.
+async function call(name, args = {}) {
+  const { data, error } = await sb.rpc(name, { p_code: state.code, ...args });
+  if (error) throw new Error(error.message);
+  return data;
 }
 
-function listenToRoom(code) {
-  stopListening();
-  Object.assign(state, { code, meta: null, players: {}, mine: null, mineLoaded: false, submitted: {}, voted: {}, submissions: {}, votes: {}, votesLoaded: false, error: '', myVote: null });
+// Fetch everything I'm allowed to see. If several updates arrive at
+// once, this only runs once more after the current fetch finishes.
+let loading = null;
+let loadAgain = false;
+function refresh() {
+  if (!state.code) return;
+  if (loading) { loadAgain = true; return; }
+  loading = (async () => {
+    do {
+      loadAgain = false;
+      try { applyState(await call('get_state')); }
+      catch (err) {
+        if (/removed|closed/.test(err.message)) return goHome(err.message);
+        showError(err);
+      }
+    } while (loadAgain && state.code);
+  })().finally(() => { loading = null; });
+}
 
-  roomListeners = [
-    onValue(roomRef('meta'), (snap) => {
-      state.meta = snap.val();
-      if (!state.meta) return goHome('That room has closed.');
-      followPhase();
-      makeHandIfNeeded();
-      hostAutopilot();
+function applyState(data) {
+  serverOffset = Date.parse(data.now) - Date.now();
+  state.room = data.room;
+  state.players = data.players;
+  state.notes = data.notes;
+  state.myVote = data.myVote;
+  // Keep my own unsaved word moves rather than jumping back to the saved copy.
+  if (!unsavedEdits) state.hand = data.hand ? { ...data.hand, hand: data.hand.hand || [], answer: data.hand.answer || [] } : null;
+  makeHandIfNeeded();
+  hostAutopilot();
+  render();
+}
+
+// Open a live line to the room. The database bumps the room row on every
+// change, Realtime tells us, and we fetch the new state. "Presence" shows
+// whose page is open, so we can tell when someone's gone quiet.
+function connectToRoom(code) {
+  if (channel) sb.removeChannel(channel);
+  channel = sb.channel(`room-${code}`, { config: { presence: { key: state.uid } } });
+  channel
+    .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'rooms', filter: `code=eq.${code}` }, refresh)
+    .on('presence', { event: 'sync' }, () => {
+      state.here = new Set(Object.keys(channel.presenceState()));
+      state.hereKnown = true;
       render();
-    }, showError),
-
-    onValue(roomRef('players'), (snap) => {
-      state.players = snap.val() || {};
-      if (!state.players[state.uid]) return goHome('You were removed from the room.');
-      hostAutopilot();
+    })
+    .subscribe((status) => {
+      if (status === 'SUBSCRIBED') {
+        channel.track({ joined: Date.now() });
+        refresh(); // catch anything we missed while connecting
+      }
       render();
-    }, showError),
-
-    onValue(roomRef('private', state.uid), (snap) => {
-      state.mine = snap.val();
-      state.mineLoaded = true;
-      makeHandIfNeeded();
-      render();
-    }, showError),
-  ];
+    });
 }
 
-// Some data only becomes readable in certain phases (the security rules
-// keep notes and votes secret until it's time). So each time the phase
-// or round changes, we swap what we're listening to.
-function followPhase() {
-  const { phase: current, round } = state.meta;
-  const key = `${current}:${round}`;
-  if (key === phaseKey) return;
-  phaseKey = key;
-  phaseListeners.forEach((off) => off());
-  phaseListeners = [];
-  Object.assign(state, { submitted: {}, voted: {}, submissions: {}, votes: {}, votesLoaded: false, notesLoaded: false });
-  if (current === 'writing') state.myVote = null;
-  if (!round) return;
-
-  const listen = (path, onData) => phaseListeners.push(onValue(roomRef(path, round), (snap) => {
-    onData(snap.val() || {});
-    hostAutopilot();
-    render();
-  }, showError));
-
-  listen('submitted', (data) => { state.submitted = data; });
-  listen('voted', (data) => { state.voted = data; });
-  if (['voting', 'results', 'gameover'].includes(current)) listen('submissions', (data) => { state.submissions = data; state.notesLoaded = true; });
-  if (['results', 'gameover'].includes(current)) listen('votes', (data) => { state.votes = data; state.votesLoaded = true; });
+function makeHandIfNeeded() {
+  const round = state.room?.round;
+  if (phase() !== 'writing' || state.hand?.round === round || me()?.sent) return;
+  state.hand = { round, hand: makeHand(), answer: [] };
+  unsavedEdits++;
+  saveDraft();
 }
 
-async function makeHandIfNeeded() {
-  const round = state.meta?.round;
-  if (phase() !== 'writing' || !state.mineLoaded || state.mine?.round === round) return;
-  state.mine = { round, hand: makeHand(), answer: [] };
-  await update(roomRef('private'), { [state.uid]: state.mine }).catch(showError);
-}
-
-// The host's browser quietly moves the game along: when everyone's
-// done (or time runs out) it opens voting, shows results and adds up points.
+// The host's browser quietly moves the game along: when everyone's done
+// (or time runs out) it opens voting, then shows results. The database
+// adds up the points itself.
 function hostAutopilot() {
-  if (!isHost() || !state.meta) return;
-  const { phase: current, round, deadline } = state.meta;
-  const ids = playerIds();
-  const late = now() > Number(deadline || 0) + 2500; // small grace so last-second notes land
-  const nobodyWrote = state.notesLoaded && notes().length === 0;
-  let changes = null;
-
-  if (current === 'writing' && (late || ids.every((uid) => state.submitted[uid]))) {
-    changes = { 'meta/phase': 'voting', 'meta/deadline': now() + VOTE_SECONDS * 1000 };
-  } else if (current === 'voting' && (late || nobodyWrote || ids.every((uid) => state.voted[uid]))) {
-    changes = { 'meta/phase': 'results' };
-  } else if (current === 'results' && state.votesLoaded && state.meta.scoredRound !== round) {
-    changes = { 'meta/scoredRound': round };
-    for (const uid of countVotes().winners) {
-      const score = scoreOf(uid) + 1;
-      changes[`players/${uid}/score`] = score;
-      if (score >= WIN_SCORE) changes['meta/phase'] = 'gameover';
-    }
-  }
+  if (!isHost() || !state.room) return;
+  const { phase: current, round, deadline } = state.room;
+  const late = deadline && now() > Date.parse(deadline) + 2500; // small grace so last-second notes land
+  let from = null;
+  if (current === 'writing' && (late || state.players.every((p) => p.sent))) from = 'writing';
+  if (current === 'voting' && (late || !state.notes.length || state.players.every((p) => p.voted))) from = 'voting';
 
   const step = `${current}:${round}`;
-  if (!changes || hostDidStep === step) return;
+  if (!from || hostDidStep === step) return;
   hostDidStep = step;
-  update(roomRef(), changes).catch((err) => { hostDidStep = ''; showError(err); });
+  call('advance', { p_from: from, p_seconds: VOTE_SECONDS }).catch((err) => { hostDidStep = ''; showError(err); });
 }
 
 
@@ -512,11 +477,8 @@ async function createRoom(name) {
   name = rememberName(name);
   let code = '';
   for (let i = 0; i < CODE_LENGTH; i++) code += pick([...CODE_LETTERS]);
-  if ((await get(ref(db, `rooms/${code}/meta`))).exists()) throw new Error('Clash of room codes. Just press it again.');
-  await update(ref(db, `rooms/${code}`), {
-    meta: { hostUid: state.uid, phase: 'lobby', round: 0, gameRound: 0, prompt: '', createdAt: now() },
-    [`players/${state.uid}`]: { name, score: 0, joinedAt: now(), online: true },
-  });
+  const { error } = await sb.rpc('create_room', { p_code: code, p_name: name });
+  if (error) throw new Error(error.message);
   enterRoom(code);
 }
 
@@ -524,30 +486,17 @@ async function joinRoom(name, code) {
   name = rememberName(name);
   code = cleanCode(code);
   if (code.length < 4) throw new Error('Room codes are at least 4 letters.');
-  const meta = (await get(ref(db, `rooms/${code}/meta`))).val();
-  if (!meta) throw new Error(`Can't find room ${code}. Double-check the letters.`);
-  const players = (await get(ref(db, `rooms/${code}/players`))).val() || {};
-  const me = players[state.uid];
-  if (!me && meta.phase !== 'lobby') throw new Error("That game's already started. Ask them to let you in next game.");
-  if (!me && Object.keys(players).length >= MAX_PLAYERS) throw new Error(`That room's full (${MAX_PLAYERS} max).`);
-  await update(ref(db, `rooms/${code}/players/${state.uid}`), me ? { name, online: true } : { name, score: 0, joinedAt: now(), online: true });
+  const { error } = await sb.rpc('join_room', { p_code: code, p_name: name });
+  if (error) throw new Error(error.message);
   enterRoom(code);
 }
 
 function enterRoom(code) {
+  state.code = code;
   localStorage.setItem('rn_room', code);
   setRoomInUrl(code);
-  listenToRoom(code);
-  markOnline();
-}
-
-// If this tab closes or loses signal, Firebase marks us "gone quiet".
-// When the signal comes back, we mark ourselves as here again.
-function markOnline() {
-  if (!state.code || !state.online) return;
-  onDisconnect(roomRef('players', state.uid, 'online')).set(false)
-    .then(() => update(roomRef('players', state.uid), { online: true }))
-    .catch(() => {});
+  connectToRoom(code);
+  refresh();
 }
 
 // Keep ?room=CODE in the address bar so a refresh drops you back in.
@@ -559,91 +508,71 @@ function setRoomInUrl(code) {
 }
 
 function goHome(message = '') {
-  stopListening();
-  Object.assign(state, { code: null, meta: null, error: message });
+  if (channel) sb.removeChannel(channel);
+  channel = null;
+  Object.assign(state, { code: null, room: null, players: [], hand: null, notes: [], hereKnown: false, error: message });
   localStorage.removeItem('rn_room');
   setRoomInUrl(null);
   render();
 }
 
 async function leaveRoom() {
-  const code = state.code;
-  const others = playerIds().filter((uid) => uid !== state.uid);
-  await onDisconnect(roomRef('players', state.uid, 'online')).cancel();
-  if (isHost() && others.length) {
-    const nextHost = others.find((uid) => state.players[uid].online !== false) || others[0];
-    await update(roomRef('meta'), { hostUid: nextHost });
-  }
-  stopListening();
-  await update(ref(db, `rooms/${code}`), { [`players/${state.uid}`]: null, [`private/${state.uid}`]: null });
+  await call('leave_room');
   goHome();
 }
 
 async function startRound() {
-  if (playerIds().length < 2) throw new Error('You need at least 2 players.');
-  await update(roomRef('meta'), {
-    phase: 'writing',
-    round: (state.meta.round || 0) + 1,      // never goes back down, so old rounds never get mixed up
-    gameRound: (state.meta.gameRound || 0) + 1,
-    prompt: newPrompt(state.meta.prompt),
-    deadline: now() + WRITE_SECONDS * 1000,
-  });
-}
-
-async function newGame() {
-  const changes = { 'meta/phase': 'lobby', 'meta/gameRound': 0, 'meta/prompt': '' };
-  for (const uid of playerIds()) changes[`players/${uid}/score`] = 0;
-  await update(roomRef(), changes);
+  hostDidStep = '';
+  await call('start_round', { p_prompt: newPrompt(state.room.prompt), p_seconds: WRITE_SECONDS });
 }
 
 // Move a word between my pile and my note. Shows instantly, then
 // saves a moment later, so tapping fast doesn't spam the database.
 function moveWord(from, to, index) {
   const note = myNote();
-  if (!note || state.submitted[state.uid]) return;
-  const source = [...(note[from] || [])];
-  const target = [...(note[to] || [])];
+  if (!note || me()?.sent) return;
+  const source = [...note[from]];
+  const target = [...note[to]];
   if (source[index] === undefined) return;
   target.push(...source.splice(index, 1));
-  state.mine = { ...note, [from]: source, [to]: target };
+  state.hand = { ...note, [from]: source, [to]: target };
+  unsavedEdits++;
   render();
   clearTimeout(draftTimer);
   draftTimer = setTimeout(saveDraft, 400);
 }
 
-function saveDraft() {
+async function saveDraft() {
   clearTimeout(draftTimer);
-  if (state.mine) return update(roomRef('private'), { [state.uid]: state.mine }).catch(showError);
+  if (!state.hand) return;
+  const { round, hand, answer } = state.hand;
+  const edits = unsavedEdits;
+  try {
+    await call('save_hand', { p_round: round, p_hand: hand, p_answer: answer });
+    unsavedEdits = Math.max(0, unsavedEdits - edits);
+  } catch (err) { showError(err); }
 }
 
 function clearNote() {
   const note = myNote();
   if (!note) return;
-  state.mine = { ...note, hand: [...(note.hand || []), ...(note.answer || [])], answer: [] };
+  state.hand = { ...note, hand: [...note.hand, ...note.answer], answer: [] };
+  unsavedEdits++;
   render();
   saveDraft();
 }
 
 async function sendNote() {
   const words = myNote()?.answer || [];
-  if (!words.length || state.submitted[state.uid]) return;
-  const round = state.meta.round;
-  saveDraft();
-  await update(roomRef(), {
-    [`submissions/${round}/${state.uid}`]: { answer: words },
-    [`submitted/${round}/${state.uid}`]: true,
-  });
+  if (!words.length || me()?.sent) return;
+  await call('send_note', { p_words: words });
   toast('Sealed and sent.');
 }
 
-async function castVote(targetUid) {
-  if (state.voted[state.uid]) return;
-  const round = state.meta.round;
-  state.myVote = targetUid; // votes are secret on the server until results, so remember ours here
-  await update(roomRef(), {
-    [`votes/${round}/${state.uid}`]: { targetUid },
-    [`voted/${round}/${state.uid}`]: true,
-  });
+async function castVote(noteId) {
+  if (me()?.voted) return;
+  state.myVote = noteId;
+  await call('cast_vote', { p_note: noteId });
 }
 
 async function copyInvite() {
@@ -658,29 +587,29 @@ async function copyInvite() {
 
 async function kick(uid) {
   if (!confirm(`Kick ${nameOf(uid)} out of the room?`)) return;
-  await remove(roomRef('players', uid));
+  await call('kick_player', { p_user: uid });
 }
 
 // Every button with data-act="…" runs one of these.
 const actions = {
   start: startRound,
-  'new-game': newGame,
+  'new-game': () => call('new_game'),
   pick: (btn) => moveWord('hand', 'answer', Number(btn.dataset.i)),
   unpick: (btn) => moveWord('answer', 'hand', Number(btn.dataset.i)),
   clear: clearNote,
   send: sendNote,
-  vote: (btn) => castVote(btn.dataset.uid),
+  vote: (btn) => castVote(Number(btn.dataset.note)),
   copy: copyInvite,
   leave: leaveRoom,
   rejoin: (btn) => joinRoom(state.form.name || 'Player', btn.dataset.code),
   kick: (btn) => kick(btn.dataset.uid),
-  'make-host': (btn) => update(roomRef('meta'), { hostUid: btn.dataset.uid }).then(() => toast(`${nameOf(btn.dataset.uid)} is in charge now.`)),
-  'take-host': () => update(roomRef('meta'), { hostUid: state.uid }).then(() => toast("You're the host now.")),
+  'make-host': (btn) => call('make_host', { p_user: btn.dataset.uid }).then(() => toast(`${nameOf(btn.dataset.uid)} is in charge now.`)),
+  'take-host': () => call('take_host').then(() => toast("You're the host now.")),
   dismiss: () => { state.error = ''; render(); },
 };
 
-// Word taps are instant and local; everything else waits for Firebase
-// and shows the buttons as disabled meanwhile.
+// Word taps are instant and local; everything else waits for the
+// database and shows the buttons as disabled meanwhile.
 const instant = new Set(['pick', 'unpick', 'clear', 'dismiss', 'copy']);
 
 async function run(task) {
@@ -688,9 +617,15 @@ async function run(task) {
   state.busy = true;
   state.error = '';
   render();
-  try { await task(); }
-  catch (err) { state.error = err?.message || String(err); }
-  finally { state.busy = false; render(); }
+  try {
+    await task();
+    refresh();
+  } catch (err) {
+    state.error = err?.message || String(err);
+  } finally {
+    state.busy = false;
+    render();
+  }
 }
 
 const app = $('#app');
@@ -728,20 +663,23 @@ app.addEventListener('input', (event) => {
 // and let the host's browser move the game on.
 
 setInterval(() => {
-  if (!state.meta || !['writing', 'voting'].includes(phase())) return;
+  if (!state.room || !['writing', 'voting'].includes(phase())) return;
   const left = secondsLeft();
   const timer = $('#timer');
   if (timer) {
     timer.textContent = left;
     timer.classList.toggle('hurry', left <= 10);
   }
-  const round = state.meta.round;
-  if (phase() === 'writing' && left === 0 && autoSentRound !== round && !state.submitted[state.uid] && myNote()?.answer?.length) {
+  const round = state.room.round;
+  if (phase() === 'writing' && left === 0 && autoSentRound !== round && !me()?.sent && myNote()?.answer.length) {
     autoSentRound = round;
-    sendNote().catch(showError);
+    sendNote().then(refresh).catch(showError);
   }
   hostAutopilot();
 }, 500);
+
+// A slow safety net in case a live update ever goes missing.
+setInterval(refresh, 15000);
 
 
 // ---------- 8. Start up ----------
@@ -750,23 +688,14 @@ async function start() {
   render();
   if (!isConfigured()) return;
   try {
-    const firebase = initializeApp(firebaseConfig);
-    auth = getAuth(firebase);
-    db = getDatabase(firebase);
-    // For local testing with the Firebase emulator: open http://localhost/…?emulator
-    if (params.has('emulator') && ['localhost', '127.0.0.1'].includes(location.hostname)) {
-      connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });
-      connectDatabaseEmulator(db, '127.0.0.1', 9000);
+    sb = createClient(SUPABASE_URL, SUPABASE_KEY);
+    let { data: { session } } = await sb.auth.getSession();
+    if (!session) {
+      const { data, error } = await sb.auth.signInAnonymously();
+      if (error) throw error;
+      session = data.session;
     }
-    await auth.authStateReady();
-    if (!auth.currentUser) await signInAnonymously(auth);
-    state.uid = auth.currentUser.uid;
-    onValue(ref(db, '.info/connected'), (snap) => {
-      state.online = snap.val() === true;
-      markOnline();
-      render();
-    });
-    onValue(ref(db, '.info/serverTimeOffset'), (snap) => { serverOffset = snap.val() || 0; });
+    state.uid = session.user.id;
     state.ready = true;
 
     // Refreshed the page mid-game? Hop straight back in.
@@ -776,7 +705,7 @@ async function start() {
       await joinRoom(state.form.name, saved).catch(() => localStorage.removeItem('rn_room'));
     }
   } catch (err) {
-    state.error = `Couldn't connect to Firebase (${err.message}). Check firebase-config.js and the README setup steps.`;
+    state.error = `Couldn't connect to Supabase (${err.message}). Check supabase-config.js and the README setup steps.`;
   }
   render();
 }
